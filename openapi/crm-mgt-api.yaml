@@ -1,0 +1,1892 @@
+openapi: 3.0.3
+info:
+  title: CRM MGT Tech API
+  description: >
+    REST API cho CRM SaaS nhiều tenant. Phiên bản 0.1 (dự thảo), dựa trên
+    tài liệu API - CRM MGT Tech (29/12/2026), căn cứ bộ tài liệu BA bản 0.2.
+    Tenant được xác định từ access token, client không gửi tenant_id.
+  version: "0.1.0"
+servers:
+  - url: https://{tenant}.crm.example.com/api/v1
+    variables:
+      tenant:
+        default: demo
+        description: Mã định danh tenant (subdomain)
+
+tags:
+  - name: Auth
+    description: Đăng nhập, phiên làm việc
+  - name: Organizations
+    description: Quản lý tổ chức khách hàng
+  - name: Contacts
+    description: Quản lý liên hệ
+  - name: Opportunities
+    description: Quản lý cơ hội bán hàng
+  - name: Interactions
+    description: Tương tác với khách hàng
+  - name: Tasks
+    description: Việc cần làm
+  - name: Dashboard
+    description: Số liệu, báo cáo
+  - name: Users
+    description: Quản trị người dùng (Admin)
+  - name: Teams
+    description: Quản trị nhóm (Admin)
+  - name: Lookups
+    description: Danh mục dùng chung
+  - name: Audit
+    description: Nhật ký thao tác
+  - name: Imports
+    description: Nhập dữ liệu từ Excel
+  - name: Exports
+    description: Xuất dữ liệu
+  - name: Platform
+    description: Quản trị tenant (Super Admin)
+  - name: Integrations
+    description: Kết nối XP1, email, tổng đài, Zalo
+  - name: Webhooks
+    description: Nhận sự kiện từ bên ngoài
+
+security:
+  - bearerAuth: []
+
+paths:
+  # ---------------- AUTH ----------------
+  /auth/login:
+    post:
+      tags: [Auth]
+      summary: Đăng nhập
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email, example: sales@congty.vn }
+                password: { type: string, format: password, example: "********" }
+      responses:
+        "200":
+          description: Đăng nhập thành công
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginResponse" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "423":
+          description: Tài khoản bị khóa tạm (sai mật khẩu 5 lần, khóa 15 phút)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /auth/refresh:
+    post:
+      tags: [Auth]
+      summary: Lấy token mới
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refresh_token]
+              properties:
+                refresh_token: { type: string }
+      responses:
+        "200":
+          description: Token mới
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginResponse" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      summary: Đăng xuất
+      responses:
+        "200": { description: Đăng xuất thành công }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+
+  /auth/password/forgot:
+    post:
+      tags: [Auth]
+      summary: Quên mật khẩu
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        "200": { description: Đã gửi email đặt lại mật khẩu (nếu email tồn tại) }
+
+  /auth/password/reset:
+    post:
+      tags: [Auth]
+      summary: Đặt mật khẩu mới
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, new_password]
+              properties:
+                token: { type: string }
+                new_password: { type: string, format: password }
+      responses:
+        "200": { description: Đặt mật khẩu thành công }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /me:
+    get:
+      tags: [Auth]
+      summary: Xem hồ sơ và quyền của mình
+      responses:
+        "200":
+          description: Thông tin người dùng hiện tại
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+
+  # ---------------- ORGANIZATIONS ----------------
+  /organizations:
+    get:
+      tags: [Organizations]
+      summary: Danh sách tổ chức
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/Query"
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/Sort"
+      responses:
+        "200":
+          description: Danh sách tổ chức
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Organization" }
+                  pagination: { $ref: "#/components/schemas/Pagination" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+    post:
+      tags: [Organizations]
+      summary: Thêm tổ chức
+      description: >
+        Nếu trùng website sẽ trả 409 DUPLICATE_WARNING. Muốn vẫn tạo:
+        gửi lại với ?allow_duplicate=true.
+      parameters:
+        - name: allow_duplicate
+          in: query
+          description: Vẫn tạo dù trùng website
+          schema: { type: boolean, default: false }
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OrganizationInput" }
+            example:
+              name: Công ty ABC
+              priority: A
+              type: prospect
+              owner_id: b1f0...
+              website: https://abc.vn
+              phone: "02812345678"
+      responses:
+        "201":
+          description: Tổ chức đã tạo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Organization" }
+        "409":
+          description: Trùng website
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+              example:
+                error:
+                  code: DUPLICATE_WARNING
+                  message: Trùng website
+                  details:
+                    - field: website
+                      existing_id: 9d3e...
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /organizations/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Organizations]
+      summary: Xem tổ chức
+      responses:
+        "200":
+          description: Chi tiết tổ chức
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Organization" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [Organizations]
+      summary: Sửa tổ chức
+      parameters:
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OrganizationInput" }
+      responses:
+        "200":
+          description: Tổ chức đã cập nhật
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Organization" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "412":
+          $ref: "#/components/responses/VersionConflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      tags: [Organizations]
+      summary: Xóa tổ chức
+      description: Tổ chức còn cơ hội đang mở thì không xóa được (409 HAS_OPEN_OPPORTUNITIES). Xóa mềm.
+      responses:
+        "204": { description: Đã xóa (mềm) }
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: Còn cơ hội đang mở
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  # ---------------- CONTACTS ----------------
+  /contacts:
+    get:
+      tags: [Contacts]
+      summary: Danh sách liên hệ
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/Query"
+        - name: organization_id
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Danh sách liên hệ
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Contact" }
+                  pagination: { $ref: "#/components/schemas/Pagination" }
+    post:
+      tags: [Contacts]
+      summary: Thêm liên hệ
+      description: Cần full_name, organization_id và email hoặc phone. Email trùng bị chặn.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ContactInput" }
+      responses:
+        "201":
+          description: Liên hệ đã tạo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Contact" }
+        "409":
+          description: Email trùng
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /contacts/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Contacts]
+      summary: Xem liên hệ
+      responses:
+        "200":
+          description: Chi tiết liên hệ
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Contact" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [Contacts]
+      summary: Sửa liên hệ
+      parameters:
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ContactInput" }
+      responses:
+        "200":
+          description: Liên hệ đã cập nhật
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Contact" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "412":
+          $ref: "#/components/responses/VersionConflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      tags: [Contacts]
+      summary: Xóa liên hệ (xóa mềm)
+      responses:
+        "204": { description: Đã xóa }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  # ---------------- OPPORTUNITIES ----------------
+  /opportunities:
+    get:
+      tags: [Opportunities]
+      summary: Danh sách cơ hội
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/Query"
+        - $ref: "#/components/parameters/OwnerId"
+        - $ref: "#/components/parameters/Sort"
+        - name: stage
+          in: query
+          schema: { $ref: "#/components/schemas/Stage" }
+        - name: status
+          in: query
+          schema: { $ref: "#/components/schemas/OpportunityStatus" }
+      responses:
+        "200":
+          description: Danh sách cơ hội
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Opportunity" }
+                  pagination: { $ref: "#/components/schemas/Pagination" }
+    post:
+      tags: [Opportunities]
+      summary: Thêm cơ hội
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OpportunityInput" }
+            example:
+              name: Triển khai phần mềm
+              organization_id: 9d3e...
+              owner_id: b1f0...
+              stage: demo
+              source: website
+              value: 1000000
+              currency: VND
+              expected_close_date: "2027-03-31"
+      responses:
+        "201":
+          description: Cơ hội đã tạo. Xác suất mặc định theo giai đoạn (lead 10%, qualified 30%, demo 50%, proposal 65%, closed 100%).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Opportunity" }
+              example:
+                id: c55a...
+                status: open
+                probability: 50
+                weighted_value: 500000
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /opportunities/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Opportunities]
+      summary: Xem cơ hội
+      responses:
+        "200":
+          description: Chi tiết cơ hội
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Opportunity" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [Opportunities]
+      summary: Sửa cơ hội
+      parameters:
+        - $ref: "#/components/parameters/IfMatch"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OpportunityInput" }
+      responses:
+        "200":
+          description: Cơ hội đã cập nhật
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Opportunity" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "412":
+          $ref: "#/components/responses/VersionConflict"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      tags: [Opportunities]
+      summary: Xóa cơ hội (xóa mềm)
+      responses:
+        "204": { description: Đã xóa }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /opportunities/{id}/stage:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [Opportunities]
+      summary: Chuyển giai đoạn
+      description: >
+        Giai đoạn: lead (10%) → qualified (30%) → demo (50%) → proposal (65%)
+        → closed (100%, chốt thắng, khách chuyển thành customer).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [stage]
+              properties:
+                stage: { $ref: "#/components/schemas/Stage" }
+      responses:
+        "200":
+          description: Cơ hội với giai đoạn mới
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Opportunity" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          description: Sai dữ liệu hoặc sai quy tắc chuyển giai đoạn (INVALID_TRANSITION)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /opportunities/{id}/status:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [Opportunities]
+      summary: Chuyển trạng thái
+      description: >
+        Quy tắc chuyển trạng thái: open → on_hold, closed, lost, abandoned
+        (lost phải có lý do); on_hold → open, lost, abandoned; lost/abandoned
+        → open (cần trưởng nhóm duyệt); closed → open (chỉ admin, phải ghi
+        chú).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { $ref: "#/components/schemas/OpportunityStatus" }
+                loss_reason:
+                  type: string
+                  description: Bắt buộc khi status = lost
+                  example: price
+                note:
+                  type: string
+                  example: Vượt ngân sách
+      responses:
+        "200":
+          description: Cơ hội với trạng thái mới
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Opportunity" }
+        "403":
+          description: Không đủ quyền chuyển trạng thái (cần trưởng nhóm duyệt hoặc admin)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          description: Sai dữ liệu hoặc sai quy tắc chuyển trạng thái (INVALID_TRANSITION)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /opportunities/{id}/history:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Opportunities]
+      summary: Lịch sử thay đổi
+      responses:
+        "200":
+          description: Danh sách lịch sử thay đổi của cơ hội
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/HistoryEntry" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  # ---------------- INTERACTIONS & TASKS ----------------
+  /interactions:
+    get:
+      tags: [Interactions]
+      summary: Danh sách tương tác
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - name: opportunity_id
+          in: query
+          schema: { type: string, format: uuid }
+        - name: contact_id
+          in: query
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Danh sách tương tác
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Interaction" }
+                  pagination: { $ref: "#/components/schemas/Pagination" }
+    post:
+      tags: [Interactions]
+      summary: Ghi tương tác mới (và việc cần làm tiếp theo)
+      description: >
+        Liên hệ phải cùng tổ chức với cơ hội. Không được ghi thời điểm
+        tương lai (occurred_at).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InteractionInput" }
+            example:
+              type: call
+              occurred_at: "2026-12-29T09:30:00+07:00"
+              opportunity_id: c55a...
+              contact_id: e81b...
+              note: Hẹn demo
+              next_task:
+                title: Gửi tài liệu
+                due_date: "2027-01-04"
+                assignee_id: b1f0...
+      responses:
+        "201":
+          description: Tương tác đã ghi (và việc cần làm nếu có)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Interaction" }
+        "422":
+          description: Sai dữ liệu, ví dụ ghi thời điểm tương lai hoặc liên hệ khác tổ chức với cơ hội
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /interactions/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Interactions]
+      summary: Xem tương tác
+      responses:
+        "200":
+          description: Chi tiết tương tác
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Interaction" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [Interactions]
+      summary: Sửa tương tác
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/InteractionInput" }
+      responses:
+        "200":
+          description: Tương tác đã cập nhật
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Interaction" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      tags: [Interactions]
+      summary: Xóa tương tác (xóa mềm)
+      responses:
+        "204": { description: Đã xóa }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /interactions/unassigned:
+    get:
+      tags: [Interactions]
+      summary: Tương tác chưa gắn cơ hội
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          description: Danh sách tương tác chưa gắn cơ hội
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Interaction" }
+                  pagination: { $ref: "#/components/schemas/Pagination" }
+
+  /interactions/{id}/assign:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [Interactions]
+      summary: Gắn tương tác vào cơ hội
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [opportunity_id]
+              properties:
+                opportunity_id: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Tương tác đã được gắn vào cơ hội
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Interaction" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /tasks:
+    get:
+      tags: [Tasks]
+      summary: Danh sách việc cần làm
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+        - $ref: "#/components/parameters/OwnerId"
+      responses:
+        "200":
+          description: Danh sách việc cần làm
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/Task" }
+                  pagination: { $ref: "#/components/schemas/Pagination" }
+    post:
+      tags: [Tasks]
+      summary: Thêm việc cần làm
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TaskInput" }
+      responses:
+        "201":
+          description: Việc cần làm đã tạo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /tasks/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    patch:
+      tags: [Tasks]
+      summary: Hoàn thành hoặc đổi hạn việc cần làm
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status: { type: string, enum: [open, done, cancelled] }
+                due_date: { type: string, format: date }
+                assignee_id: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Việc cần làm đã cập nhật
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      tags: [Tasks]
+      summary: Xóa việc cần làm
+      responses:
+        "204": { description: Đã xóa }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  # ---------------- DASHBOARD ----------------
+  /dashboard/summary:
+    get:
+      tags: [Dashboard]
+      summary: Số liệu tổng hợp
+      description: win_rate = won / (won + lost); chưa có thắng hoặc thua thì trả null. Có nhiều loại tiền thì lọc theo currency.
+      parameters:
+        - name: currency
+          in: query
+          schema: { type: string, example: VND }
+      responses:
+        "200":
+          description: Số liệu tổng hợp dashboard
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DashboardSummary" }
+              example:
+                potential_value: 8029000
+                weighted_value: 2294550
+                contacts: 19
+                interactions: 62
+                opportunities: 18
+                won: 2
+                lost: 1
+                win_rate: 0.6667
+
+  /dashboard/funnel:
+    get:
+      tags: [Dashboard]
+      summary: Phễu theo giai đoạn
+      parameters:
+        - name: currency
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Số lượng và giá trị cơ hội theo từng giai đoạn
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    stage: { $ref: "#/components/schemas/Stage" }
+                    count: { type: integer }
+                    value: { type: integer }
+
+  /dashboard/interactions:
+    get:
+      tags: [Dashboard]
+      summary: Tương tác theo loại, theo tháng
+      parameters:
+        - name: from
+          in: query
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          schema: { type: string, format: date }
+      responses:
+        "200":
+          description: Thống kê tương tác theo loại và theo tháng
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    month: { type: string, example: "2026-12" }
+                    type: { $ref: "#/components/schemas/InteractionType" }
+                    count: { type: integer }
+
+  /dashboard/revenue:
+    get:
+      tags: [Dashboard]
+      summary: Doanh thu tiềm năng, dự kiến
+      parameters:
+        - name: currency
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: Doanh thu tiềm năng và doanh thu dự kiến (có trọng số)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  potential_value: { type: integer }
+                  weighted_value: { type: integer }
+                  currency: { type: string }
+
+  /alerts/stale-opportunities:
+    get:
+      tags: [Dashboard]
+      summary: Cơ hội quá 14 ngày chưa chăm sóc
+      parameters:
+        - $ref: "#/components/parameters/OwnerId"
+      responses:
+        "200":
+          description: Danh sách cơ hội chưa có tương tác trong hơn 14 ngày
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Opportunity" }
+
+  # ---------------- USERS / TEAMS / LOOKUPS / AUDIT (ADMIN) ----------------
+  /users:
+    get:
+      tags: [Users]
+      summary: Danh sách người dùng (Admin)
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          description: Danh sách người dùng
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/User" }
+                  pagination: { $ref: "#/components/schemas/Pagination" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [Users]
+      summary: Thêm người dùng (Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UserInput" }
+      responses:
+        "201":
+          description: Người dùng đã tạo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /users/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    patch:
+      tags: [Users]
+      summary: Sửa hoặc khóa người dùng (Admin)
+      description: Khi khóa có thể kèm transfer_to để chuyển dữ liệu sang người dùng khác.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                full_name: { type: string }
+                role: { $ref: "#/components/schemas/Role" }
+                status: { type: string, enum: [active, locked] }
+                transfer_to:
+                  type: string
+                  format: uuid
+                  description: Người nhận dữ liệu khi khóa tài khoản này
+      responses:
+        "200":
+          description: Người dùng đã cập nhật
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /teams:
+    get:
+      tags: [Teams]
+      summary: Danh sách nhóm (Admin)
+      responses:
+        "200":
+          description: Danh sách nhóm
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Team" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [Teams]
+      summary: Thêm nhóm (Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TeamInput" }
+      responses:
+        "201":
+          description: Nhóm đã tạo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Team" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    patch:
+      tags: [Teams]
+      summary: Sửa nhóm (Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TeamInput" }
+      responses:
+        "200":
+          description: Nhóm đã cập nhật
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Team" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /lookups/{type}:
+    parameters:
+      - name: type
+        in: path
+        required: true
+        schema: { type: string }
+        example: loss_reason
+    get:
+      tags: [Lookups]
+      summary: Xem danh mục (mọi người)
+      responses:
+        "200":
+          description: Danh sách giá trị trong danh mục
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/LookupValue" }
+    post:
+      tags: [Lookups]
+      summary: Thêm giá trị danh mục (Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LookupValue" }
+      responses:
+        "201":
+          description: Giá trị đã thêm
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LookupValue" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    patch:
+      tags: [Lookups]
+      summary: Sửa danh mục (Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LookupValue" }
+      responses:
+        "200":
+          description: Danh mục đã cập nhật
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LookupValue" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /audit-logs:
+    get:
+      tags: [Audit]
+      summary: Nhật ký thao tác (Admin)
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          description: Danh sách nhật ký thao tác
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { $ref: "#/components/schemas/AuditLogEntry" }
+                  pagination: { $ref: "#/components/schemas/Pagination" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  # ---------------- IMPORTS / EXPORTS ----------------
+  /imports:
+    post:
+      tags: [Imports]
+      summary: Tải file Excel lên (Admin)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+                entity:
+                  type: string
+                  enum: [organizations, contacts, opportunities]
+      responses:
+        "202":
+          description: Đã nhận job nhập dữ liệu, đang xử lý
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImportJob" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /imports/{job_id}:
+    parameters:
+      - name: job_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Imports]
+      summary: Xem lỗi từng dòng (Admin)
+      responses:
+        "200":
+          description: Trạng thái job và lỗi từng dòng (nếu có)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImportJob" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /imports/{job_id}/commit:
+    parameters:
+      - name: job_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    post:
+      tags: [Imports]
+      summary: Nhập các dòng hợp lệ (Admin)
+      responses:
+        "200":
+          description: Kết quả nhập dữ liệu
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ImportJob" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /exports:
+    get:
+      tags: [Exports]
+      summary: Danh sách job xuất dữ liệu (Admin, giám đốc, trưởng nhóm)
+      responses:
+        "200":
+          description: Danh sách job xuất dữ liệu
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/ExportJob" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [Exports]
+      summary: Yêu cầu xuất dữ liệu (Admin, giám đốc, trưởng nhóm)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                entity:
+                  type: string
+                  enum: [organizations, contacts, opportunities, interactions]
+                filters:
+                  type: object
+                  additionalProperties: true
+      responses:
+        "202":
+          description: Job xuất dữ liệu đã tạo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExportJob" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /exports/{job_id}:
+    parameters:
+      - name: job_id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [Exports]
+      summary: Xem và tải file xuất (Admin, giám đốc, trưởng nhóm)
+      responses:
+        "200":
+          description: Trạng thái job và đường dẫn tải file
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ExportJob" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  # ---------------- PLATFORM (SUPER ADMIN) ----------------
+  /platform/tenants:
+    get:
+      tags: [Platform]
+      summary: Xem danh sách tenant (Super Admin)
+      description: Chạy trên tên miền quản trị riêng của MGT Tech.
+      responses:
+        "200":
+          description: Danh sách tenant
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Tenant" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [Platform]
+      summary: Tạo tenant (Super Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TenantInput" }
+      responses:
+        "201":
+          description: Tenant đã tạo
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Tenant" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /platform/tenants/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    patch:
+      tags: [Platform]
+      summary: Giới hạn hoặc khóa tenant (Super Admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                status: { type: string, enum: [active, suspended] }
+                limits:
+                  type: object
+                  additionalProperties: true
+      responses:
+        "200":
+          description: Tenant đã cập nhật
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Tenant" }
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  # ---------------- INTEGRATIONS ----------------
+  /integrations:
+    get:
+      tags: [Integrations]
+      summary: Trạng thái kết nối các dịch vụ tích hợp
+      responses:
+        "200":
+          description: Danh sách trạng thái kết nối
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/IntegrationStatus" }
+
+  /integrations/{provider}:
+    parameters:
+      - $ref: "#/components/parameters/Provider"
+    put:
+      tags: [Integrations]
+      summary: Cấu hình kết nối nhà cung cấp
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              description: Cấu hình riêng theo từng nhà cung cấp (xp1, email, telephony, zalo)
+      responses:
+        "200":
+          description: Cấu hình đã lưu
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IntegrationStatus" }
+    delete:
+      tags: [Integrations]
+      summary: Ngắt kết nối nhà cung cấp
+      responses:
+        "204": { description: Đã ngắt kết nối }
+
+  /integrations/{provider}/oauth/start:
+    parameters:
+      - $ref: "#/components/parameters/Provider"
+    get:
+      tags: [Integrations]
+      summary: Cấp quyền OAuth cho email, Zalo
+      responses:
+        "302":
+          description: Chuyển hướng tới trang cấp quyền của nhà cung cấp
+
+  /integrations/xp1/sync:
+    post:
+      tags: [Integrations]
+      summary: Đồng bộ XP1 ngay
+      responses:
+        "202": { description: Yêu cầu đồng bộ đã được tiếp nhận }
+        "502":
+          $ref: "#/components/responses/ProviderError"
+
+  /emails/send:
+    post:
+      tags: [Integrations]
+      summary: Gửi email
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to, subject, body]
+              properties:
+                to: { type: string, format: email }
+                subject: { type: string }
+                body: { type: string }
+                contact_id: { type: string, format: uuid }
+                opportunity_id: { type: string, format: uuid }
+      responses:
+        "202": { description: Email đã được gửi đi xử lý }
+        "502":
+          $ref: "#/components/responses/ProviderError"
+
+  /calls:
+    post:
+      tags: [Integrations]
+      summary: Bấm để gọi (click-to-call)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [to]
+              properties:
+                to: { type: string, example: "0901234567" }
+                contact_id: { type: string, format: uuid }
+      responses:
+        "202": { description: Yêu cầu gọi đã gửi tới tổng đài }
+        "502":
+          $ref: "#/components/responses/ProviderError"
+
+  /zalo/messages:
+    post:
+      tags: [Integrations]
+      summary: Gửi tin nhắn Zalo OA
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [contact_id, message]
+              properties:
+                contact_id: { type: string, format: uuid }
+                message: { type: string }
+      responses:
+        "202": { description: Tin nhắn đã được gửi đi xử lý }
+        "502":
+          $ref: "#/components/responses/ProviderError"
+
+  /integrations/{provider}/logs:
+    parameters:
+      - $ref: "#/components/parameters/Provider"
+    get:
+      tags: [Integrations]
+      summary: Xem lỗi tích hợp
+      parameters:
+        - $ref: "#/components/parameters/Page"
+        - $ref: "#/components/parameters/PageSize"
+      responses:
+        "200":
+          description: Danh sách lỗi tích hợp
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/IntegrationLog" }
+
+  /integrations/logs/{id}/retry:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [Integrations]
+      summary: Thử lại sau lỗi tích hợp
+      description: Lỗi tạm thời được thử lại tối đa 3 lần.
+      responses:
+        "202": { description: Yêu cầu thử lại đã được tiếp nhận }
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /webhooks/{provider}/{connection_id}:
+    parameters:
+      - $ref: "#/components/parameters/Provider"
+      - name: connection_id
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      tags: [Webhooks]
+      summary: Nhận sự kiện từ bên ngoài (XP1, email, tổng đài, Zalo)
+      description: >
+        Webhook phải kiểm tra chữ ký, chống trùng sự kiện theo external_id,
+        trả 200 ngay rồi xử lý bất đồng bộ sau. Định dạng payload thật của
+        từng nhà cung cấp lấy từ tài liệu riêng của họ; ví dụ dưới đây là
+        sự kiện cuộc gọi sau khi đã chuẩn hóa.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                external_id: { type: string, example: evt-1029 }
+                provider: { $ref: "#/components/schemas/Provider" }
+                event: { type: string, example: call.completed }
+                direction: { type: string, enum: [inbound, outbound] }
+                from: { type: string, example: "0901234567" }
+                agent_code: { type: string, example: NV015 }
+                duration_seconds: { type: integer, example: 184 }
+                recording_url: { type: string, format: uri }
+              additionalProperties: true
+      responses:
+        "200": { description: Đã nhận sự kiện (xử lý bất đồng bộ sau) }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: "Header: Authorization: Bearer <access_token>. Token sống 30 phút."
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Provider:
+      name: provider
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/Provider" }
+    Page:
+      name: page
+      in: query
+      schema: { type: integer, minimum: 1, default: 1 }
+    PageSize:
+      name: page_size
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    Query:
+      name: q
+      in: query
+      description: Từ khóa tìm kiếm
+      schema: { type: string }
+    OwnerId:
+      name: owner_id
+      in: query
+      schema: { type: string, format: uuid }
+    Sort:
+      name: sort
+      in: query
+      description: "Ví dụ: -created_at"
+      schema: { type: string, example: "-created_at" }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      description: Dùng để tránh tạo trùng khi gọi lại
+      schema: { type: string }
+    IfMatch:
+      name: If-Match
+      in: header
+      description: Giá trị ETag lấy từ GET, dùng để tránh ghi đè (412 nếu không khớp)
+      schema: { type: string }
+
+  responses:
+    BadRequest:
+      description: Sai cú pháp (BAD_REQUEST)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthenticated:
+      description: Thiếu hoặc hết hạn token (UNAUTHENTICATED)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: Không đủ quyền, hoặc tenant bị khóa (FORBIDDEN, TENANT_SUSPENDED)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Không có hoặc ngoài phạm vi được xem (NOT_FOUND)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    VersionConflict:
+      description: Người khác vừa sửa (VERSION_CONFLICT)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    ValidationError:
+      description: Sai dữ liệu hoặc sai quy tắc (VALIDATION_ERROR, INVALID_TRANSITION)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    RateLimited:
+      description: Gọi quá nhiều, tối đa 600 yêu cầu/phút mỗi tenant (RATE_LIMITED)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    ProviderError:
+      description: Dịch vụ tích hợp lỗi (PROVIDER_ERROR)
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code:
+              type: string
+              enum:
+                - BAD_REQUEST
+                - UNAUTHENTICATED
+                - FORBIDDEN
+                - TENANT_SUSPENDED
+                - NOT_FOUND
+                - DUPLICATE_WARNING
+                - HAS_OPEN_OPPORTUNITIES
+                - VERSION_CONFLICT
+                - VALIDATION_ERROR
+                - INVALID_TRANSITION
+                - ACCOUNT_LOCKED
+                - RATE_LIMITED
+                - PROVIDER_ERROR
+            message: { type: string }
+            details:
+              type: array
+              items:
+                type: object
+                additionalProperties: true
+
+    Pagination:
+      type: object
+      properties:
+        page: { type: integer }
+        page_size: { type: integer }
+        total: { type: integer }
+
+    Role:
+      type: string
+      enum: [admin, director, team_lead, sales, marketing]
+      description: >
+        admin: toàn bộ dữ liệu tenant, cấu hình. director: xem toàn bộ.
+        team_lead: dữ liệu của nhóm. sales: dữ liệu của mình. marketing:
+        xem khách hàng, dashboard theo nguồn.
+
+    Priority:
+      type: string
+      enum: [A, B, C]
+
+    OrganizationType:
+      type: string
+      enum: [prospect, customer, partner]
+
+    Stage:
+      type: string
+      enum: [lead, qualified, demo, proposal, closed]
+
+    OpportunitySource:
+      type: string
+      enum: [website, referral, cold_call, event, other]
+
+    OpportunityStatus:
+      type: string
+      enum: [open, on_hold, lost, abandoned, closed]
+
+    InteractionType:
+      type: string
+      enum: [call, email, linkedin, direct_mail, in_person, zalo]
+
+    Provider:
+      type: string
+      enum: [xp1, email, telephony, zalo]
+
+    LoginResponse:
+      type: object
+      properties:
+        access_token: { type: string }
+        refresh_token: { type: string }
+        expires_in: { type: integer, example: 1800 }
+        user:
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            role: { $ref: "#/components/schemas/Role" }
+
+    User:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        full_name: { type: string }
+        email: { type: string, format: email }
+        role: { $ref: "#/components/schemas/Role" }
+        status: { type: string, enum: [active, locked] }
+        team_id: { type: string, format: uuid, nullable: true }
+        created_at: { type: string, format: date-time }
+
+    UserInput:
+      type: object
+      required: [full_name, email, role]
+      properties:
+        full_name: { type: string }
+        email: { type: string, format: email }
+        role: { $ref: "#/components/schemas/Role" }
+        team_id: { type: string, format: uuid }
+
+    Team:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        lead_id: { type: string, format: uuid }
+
+    TeamInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        lead_id: { type: string, format: uuid }
+
+    LookupValue:
+      type: object
+      properties:
+        value: { type: string }
+        label: { type: string }
+        active: { type: boolean, default: true }
+
+    Organization:
+      allOf:
+        - $ref: "#/components/schemas/OrganizationInput"
+        - type: object
+          properties:
+            id: { type: string, format: uuid }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
+
+    OrganizationInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, example: Công ty ABC }
+        priority: { $ref: "#/components/schemas/Priority" }
+        type: { $ref: "#/components/schemas/OrganizationType" }
+        owner_id: { type: string, format: uuid }
+        website: { type: string, format: uri }
+        phone: { type: string }
+
+    Contact:
+      allOf:
+        - $ref: "#/components/schemas/ContactInput"
+        - type: object
+          properties:
+            id: { type: string, format: uuid }
+            created_at: { type: string, format: date-time }
+
+    ContactInput:
+      type: object
+      required: [full_name, organization_id]
+      properties:
+        full_name: { type: string }
+        organization_id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        phone: { type: string }
+        title: { type: string }
+
+    Opportunity:
+      allOf:
+        - $ref: "#/components/schemas/OpportunityInput"
+        - type: object
+          properties:
+            id: { type: string, format: uuid }
+            status: { $ref: "#/components/schemas/OpportunityStatus" }
+            probability:
+              type: integer
+              description: "Xác suất mặc định theo giai đoạn: lead 10, qualified 30, demo 50, proposal 65, closed 100"
+            weighted_value:
+              type: number
+              description: value * probability / 100
+            loss_reason: { type: string, nullable: true }
+            created_at: { type: string, format: date-time }
+
+    OpportunityInput:
+      type: object
+      required: [name, organization_id, stage]
+      properties:
+        name: { type: string, example: Triển khai phần mềm }
+        organization_id: { type: string, format: uuid }
+        owner_id: { type: string, format: uuid }
+        stage: { $ref: "#/components/schemas/Stage" }
+        source: { $ref: "#/components/schemas/OpportunitySource" }
+        value: { type: number, example: 1000000 }
+        currency: { type: string, example: VND }
+        expected_close_date: { type: string, format: date }
+
+    HistoryEntry:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        changed_by: { type: string, format: uuid }
+        field: { type: string }
+        old_value: {}
+        new_value: {}
+        changed_at: { type: string, format: date-time }
+
+    TaskInput:
+      type: object
+      required: [title, due_date]
+      properties:
+        title: { type: string, example: Gửi tài liệu }
+        due_date: { type: string, format: date, example: "2027-01-04" }
+        assignee_id: { type: string, format: uuid }
+        opportunity_id: { type: string, format: uuid }
+        contact_id: { type: string, format: uuid }
+
+    Task:
+      allOf:
+        - $ref: "#/components/schemas/TaskInput"
+        - type: object
+          properties:
+            id: { type: string, format: uuid }
+            status: { type: string, enum: [open, done, cancelled] }
+            created_at: { type: string, format: date-time }
+
+    InteractionInput:
+      type: object
+      required: [type, occurred_at]
+      properties:
+        type: { $ref: "#/components/schemas/InteractionType" }
+        occurred_at: { type: string, format: date-time }
+        opportunity_id: { type: string, format: uuid }
+        contact_id: { type: string, format: uuid }
+        note: { type: string }
+        next_task:
+          type: object
+          properties:
+            title: { type: string }
+            due_date: { type: string, format: date }
+            assignee_id: { type: string, format: uuid }
+
+    Interaction:
+      allOf:
+        - $ref: "#/components/schemas/InteractionInput"
+        - type: object
+          properties:
+            id: { type: string, format: uuid }
+            created_by: { type: string, format: uuid }
+            created_at: { type: string, format: date-time }
+
+    DashboardSummary:
+      type: object
+      properties:
+        potential_value: { type: number }
+        weighted_value: { type: number }
+        contacts: { type: integer }
+        interactions: { type: integer }
+        opportunities: { type: integer }
+        won: { type: integer }
+        lost: { type: integer }
+        win_rate:
+          type: number
+          nullable: true
+          description: won / (won + lost); null nếu chưa có thắng hoặc thua
+
+    AuditLogEntry:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        actor_id: { type: string, format: uuid }
+        action: { type: string }
+        entity_type: { type: string }
+        entity_id: { type: string, format: uuid }
+        at: { type: string, format: date-time }
+
+    ImportJob:
+      type: object
+      properties:
+        job_id: { type: string, format: uuid }
+        entity: { type: string }
+        status: { type: string, enum: [processing, ready_to_commit, committed, failed] }
+        total_rows: { type: integer }
+        valid_rows: { type: integer }
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              row: { type: integer }
+              message: { type: string }
+
+    ExportJob:
+      type: object
+      properties:
+        job_id: { type: string, format: uuid }
+        entity: { type: string }
+        status: { type: string, enum: [processing, ready, failed] }
+        download_url: { type: string, format: uri, nullable: true }
+
+    Tenant:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        subdomain: { type: string }
+        status: { type: string, enum: [active, suspended] }
+        limits:
+          type: object
+          additionalProperties: true
+
+    TenantInput:
+      type: object
+      required: [name, subdomain]
+      properties:
+        name: { type: string }
+        subdomain: { type: string }
+
+    IntegrationStatus:
+      type: object
+      properties:
+        provider: { $ref: "#/components/schemas/Provider" }
+        connected: { type: boolean }
+        connected_at: { type: string, format: date-time, nullable: true }
+
+    IntegrationLog:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        provider: { $ref: "#/components/schemas/Provider" }
+        error_message: { type: string }
+        retry_count: { type: integer, maximum: 3 }
+        occurred_at: { type: string, format: date-time }
